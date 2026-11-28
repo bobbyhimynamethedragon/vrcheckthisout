@@ -116,12 +116,12 @@
     <div class="row">
       <span>Lens</span>
       <div class="seg" id="segLens">
-        <button data-v="normal" aria-pressed="true">Normal</button>
-        <button data-v="wide" aria-pressed="false">Wide / fisheye</button>
+        <button data-v="normal" aria-pressed="false">Normal</button>
+        <button data-v="wide" aria-pressed="true">Wide / fisheye</button>
       </div>
     </div>
     <label class="slider">Camera FOV (Match camera only) &mdash; <b id="camFovVal">120</b>&deg;
-      <input type="range" id="camFov" min="60" max="170" value="120">
+      <input type="range" id="camFov" min="60" max="360" value="120">
     </label>
     <div class="hint">For regular (non-VR) video: set Layout to Mono, Coverage to Match camera,
       and the FOV to what your camera shot. Phone main lens &asymp; 70&deg;, ultrawide &asymp; 110&deg;,
@@ -191,7 +191,7 @@ if (!CanvasRenderingContext2D.prototype.roundRect) {
 }
 
 let gyroOK = false, fileOK = false;
-let layout = 'sbs', field = '180', view = '3d', lens = 'normal';
+let layout = 'sbs', field = '180', view = '3d', lens = 'wide';
 let resumeAt = 0, storeKey = null;
 const orient = { a:0, b:0, g:0 };
 
@@ -358,7 +358,8 @@ function makeCamGeo(eyeAr) {
     g.scale(-1, 1, 1);
     return g;
   }
-  const D = 20, sw = 2 * D * Math.tan(h / 2);
+  const hn = Math.min(h, 160 * D2R);              // rectilinear can't reach 180 (tan -> infinity)
+  const D = 20, sw = 2 * D * Math.tan(hn / 2);
   const g = new THREE.PlaneGeometry(sw, sw / eyeAr);
   g.translate(0, 0, -D);
   return g;
