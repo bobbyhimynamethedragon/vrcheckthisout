@@ -1,0 +1,736 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#000000">
+<title>VR180 Viewer</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; padding:0; height:100%; background:#000; color:#e8e8e8;
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+  body { overscroll-behavior:none; }
+
+  #setup { padding: max(20px, env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom)); max-width:640px; margin:0 auto; }
+  h1 { font-size:19px; margin:0 0 4px; letter-spacing:-0.01em; }
+  .sub { color:#888; font-size:13px; margin:0 0 22px; }
+
+  .card { background:#141414; border:1px solid #262626; border-radius:12px; padding:16px; margin-bottom:14px; }
+  .card h2 { font-size:12px; text-transform:uppercase; letter-spacing:0.07em; color:#7a7a7a; margin:0 0 12px; font-weight:600; }
+
+  button { font:inherit; font-weight:500; border:0; border-radius:9px; padding:12px 16px;
+    background:#2f2f2f; color:#f0f0f0; cursor:pointer; width:100%; }
+  button:active { background:#3d3d3d; }
+  button.primary { background:#2f6fd0; color:#fff; }
+  button.primary:active { background:#255aa8; }
+  button:disabled { opacity:.4; }
+
+  .status { font-size:13px; margin-top:10px; color:#888; }
+  .ok  { color:#4ec27f; }
+  .bad { color:#e5686b; }
+
+  .nums { font: 12px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color:#6fd08c;
+    background:#0b0b0b; border-radius:7px; padding:9px 11px; margin-top:10px; white-space:pre; }
+
+  input[type=file] { width:100%; font-size:13px; color:#999; }
+
+  .info { font: 12px/1.7 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    background:#0b0b0b; border-radius:7px; padding:9px 11px; margin-top:12px; color:#bbb; white-space:pre-wrap; }
+  .resume { font-size:13px; color:#7fb2f0; margin-top:10px; display:none; }
+  .resume button { width:auto; padding:5px 11px; font-size:12px; margin-left:8px; background:#243447; }
+
+  #preview { width:100%; border-radius:7px; margin-top:12px; background:#000; display:none; }
+  .hint { font-size:12px; color:#777; margin-top:9px; }
+
+  .row { display:flex; gap:7px; margin-bottom:9px; }
+  .row:last-of-type { margin-bottom:0; }
+  .row span { flex:0 0 78px; font-size:12px; color:#8a8a8a; align-self:center; }
+  .seg { display:flex; gap:5px; flex:1; }
+  .seg button { padding:8px 4px; font-size:12px; background:#232323; }
+  .seg button[aria-pressed="true"] { background:#2f6fd0; color:#fff; }
+
+  label.slider { display:block; font-size:12px; color:#8a8a8a; margin-top:14px; }
+  input[type=range] { width:100%; margin-top:6px; accent-color:#2f6fd0; }
+
+  .controls { font-size:12px; color:#8f8f8f; line-height:1.85; }
+  .controls b { color:#d8d8d8; font-weight:600; }
+
+  /* VR mode */
+  #vr { position:fixed; inset:0; background:#000; display:none; }
+  #vr.on { display:block; }
+  #vr canvas { display:block; width:100%; height:100%; }
+  #toast { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%);
+    background:rgba(0,0,0,.75); padding:10px 18px; border-radius:9px; font-size:13px;
+    opacity:0; transition:opacity .25s; pointer-events:none; z-index:10; }
+  #toast.show { opacity:1; }
+</style>
+</head>
+<body>
+
+<div id="setup">
+  <h1>VR180 Viewer</h1>
+  <p class="sub">Head-tracked stereo player for phone-in-goggles headsets.</p>
+
+  <div class="card">
+    <h2>1 &middot; Head tracking</h2>
+    <button id="btnGyro">Enable head tracking</button>
+    <div class="status" id="gyroStatus">Not requested yet.</div>
+    <div class="nums" id="gyroNums" style="display:none">waiting&hellip;</div>
+    <div class="hint">Numbers must change when you tilt the phone. If they don't move, nothing else will work.</div>
+  </div>
+
+  <div class="card">
+    <h2>2 &middot; Video</h2>
+    <input type="file" id="file" accept="video/*">
+    <div class="info" id="vidInfo" style="display:none"></div>
+    <div class="resume" id="resumeRow"></div>
+    <video id="preview" playsinline webkit-playsinline muted loop></video>
+    <div class="hint" id="previewHint" style="display:none">
+      Two near-identical images side by side &rarr; Side&#8209;by&#8209;side.
+      Stacked top/bottom &rarr; Over&#8209;under. One image &rarr; Mono.
+      Circular images with black corners &rarr; fisheye (not supported yet &mdash; tell me).
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>3 &middot; Format</h2>
+    <div class="row">
+      <span>Layout</span>
+      <div class="seg" id="segLayout">
+        <button data-v="sbs" aria-pressed="true">Side&#8209;by&#8209;side</button>
+        <button data-v="ou" aria-pressed="false">Over&#8209;under</button>
+        <button data-v="mono" aria-pressed="false">Mono</button>
+      </div>
+    </div>
+    <div class="row">
+      <span>Coverage</span>
+      <div class="seg" id="segField">
+        <button data-v="180" aria-pressed="true">180&deg;</button>
+        <button data-v="360" aria-pressed="false">360&deg;</button>
+        <button data-v="cam" aria-pressed="false">Match camera</button>
+      </div>
+    </div>
+    <div class="row">
+      <span>Lens</span>
+      <div class="seg" id="segLens">
+        <button data-v="normal" aria-pressed="true">Normal</button>
+        <button data-v="wide" aria-pressed="false">Wide / fisheye</button>
+      </div>
+    </div>
+    <label class="slider">Camera FOV (Match camera only) &mdash; <b id="camFovVal">120</b>&deg;
+      <input type="range" id="camFov" min="60" max="170" value="120">
+    </label>
+    <div class="hint">For regular (non-VR) video: set Layout to Mono, Coverage to Match camera,
+      and the FOV to what your camera shot. Phone main lens &asymp; 70&deg;, ultrawide &asymp; 110&deg;,
+      GoPro Wide &asymp; 120&ndash;150&deg; (pick Wide / fisheye for GoPro).</div>
+    <div class="row">
+      <span>View</span>
+      <div class="seg" id="segView">
+        <button data-v="3d" aria-pressed="true">3D</button>
+        <button data-v="2d" aria-pressed="false">2D (left eye to both)</button>
+      </div>
+    </div>
+    <label class="slider">Field of view &mdash; <b id="fovVal">85</b>&deg;
+      <input type="range" id="fov" min="55" max="115" value="85">
+    </label>
+    <label class="slider">Image separation &mdash; <b id="ipdVal">0</b> px
+      <input type="range" id="ipd" min="-60" max="60" value="0">
+    </label>
+    <div class="hint">Separation nudges the two images apart or together. Only touch it if the
+      two views won't merge into one comfortable picture.</div>
+  </div>
+
+  <div class="card">
+    <h2>4 &middot; In-headset controls</h2>
+    <div class="controls">
+      <b>Look down</b> past the trigger angle &mdash; opens the control panel<br>
+      <b>Hold your gaze</b> on a button for 1.4s &mdash; presses it<br>
+      <b>Tap the screen</b> &mdash; presses it instantly (if your goggles let you)<br>
+      <b>Look back up</b> &mdash; closes the panel<br>
+      <b>Tap</b> with the panel closed &mdash; recenters your forward direction<br>
+      <b>Double-tap</b> &mdash; exits
+    </div>
+    <label class="slider">Panel trigger &mdash; look down <b id="trigVal">45</b>&deg;
+      <input type="range" id="trigger" min="25" max="70" value="45">
+    </label>
+    <div class="hint">Raise this if the panel appears when you didn't mean it to; lower it if
+      it's a strain to reach. The panel sits at whatever angle you set, and you have to hold
+      the look for half a second &mdash; a passing glance downward won't open it.</div>
+  </div>
+
+  <button class="primary" id="btnGo" disabled>Enter VR</button>
+</div>
+
+<div id="vr"><canvas id="cv"></canvas></div>
+<div id="toast"></div>
+
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+const $ = id => document.getElementById(id);
+const D2R = Math.PI / 180;
+
+// roundRect landed in Safari 16.4. Without this the whole control panel throws
+// on older iOS instead of just looking slightly squarer.
+if (!CanvasRenderingContext2D.prototype.roundRect) {
+  CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+    r = Math.min(typeof r === 'number' ? r : 0, w / 2, h / 2);
+    this.moveTo(x + r, y);
+    this.arcTo(x + w, y, x + w, y + h, r);
+    this.arcTo(x + w, y + h, x, y + h, r);
+    this.arcTo(x, y + h, x, y, r);
+    this.arcTo(x, y, x + w, y, r);
+    this.closePath();
+  };
+}
+
+let gyroOK = false, fileOK = false;
+let layout = 'sbs', field = '180', view = '3d', lens = 'normal';
+let resumeAt = 0, storeKey = null;
+const orient = { a:0, b:0, g:0 };
+
+const fmt = t => {
+  if (!isFinite(t) || t < 0) t = 0;
+  const m = Math.floor(t / 60), s = Math.floor(t % 60);
+  return m + ':' + String(s).padStart(2, '0');
+};
+
+/* ---------- toast ---------- */
+let toastT;
+function toast(msg, ms = 1100) {
+  const t = $('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+/* ---------- 1. gyro ---------- */
+function startGyro() {
+  window.addEventListener('deviceorientation', e => {
+    if (e.alpha === null && e.beta === null && e.gamma === null) return;
+    orient.a = e.alpha || 0; orient.b = e.beta || 0; orient.g = e.gamma || 0;
+    $('gyroNums').textContent =
+      'alpha ' + orient.a.toFixed(1).padStart(7) + '   (compass / yaw)\n' +
+      'beta  ' + orient.b.toFixed(1).padStart(7) + '   (tilt fwd-back)\n' +
+      'gamma ' + orient.g.toFixed(1).padStart(7) + '   (tilt left-right)';
+    if (!gyroOK) {
+      gyroOK = true;
+      $('gyroStatus').innerHTML = '<span class="ok">Working &mdash; live data received.</span>';
+      refreshGo();
+    }
+  }, true);
+}
+
+$('btnGyro').onclick = async () => {
+  const S = $('gyroStatus');
+  $('gyroNums').style.display = 'block';
+
+  if (!window.isSecureContext) {
+    S.innerHTML = '<span class="bad">Needs HTTPS. Motion sensors are blocked on plain http://.</span>';
+    return;
+  }
+  const DOE = window.DeviceOrientationEvent;
+  if (!DOE) {
+    S.innerHTML = '<span class="bad">This browser has no DeviceOrientationEvent at all.</span>';
+    return;
+  }
+
+  if (typeof DOE.requestPermission === 'function') {
+    S.textContent = 'Requesting permission...';
+    try {
+      const res = await DOE.requestPermission();
+      if (res !== 'granted') {
+        S.innerHTML = '<span class="bad">Permission denied. Check Settings &rsaquo; Apps &rsaquo; Safari &rsaquo; Motion &amp; Orientation Access.</span>';
+        return;
+      }
+      S.textContent = 'Granted - waiting for sensor data...';
+    } catch (err) {
+      S.innerHTML = '<span class="bad">requestPermission() threw: ' + err.message +
+        '<br>(Usually means it was not called from a real tap, or this context blocks it.)</span>';
+      return;
+    }
+  } else {
+    S.textContent = 'No permission prompt needed - waiting for sensor data...';
+  }
+  startGyro();
+  setTimeout(() => {
+    if (!gyroOK) S.innerHTML = '<span class="bad">Permission granted but no sensor events are arriving. ' +
+      'This is the known iOS standalone-PWA quirk - try opening in Safari directly to compare.</span>';
+  }, 2500);
+};
+
+/* ---------- 2. file ---------- */
+const video = document.createElement('video');
+video.playsInline = true; video.setAttribute('webkit-playsinline',''); video.loop = false; video.preload = 'auto';
+
+$('file').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const url = URL.createObjectURL(f);
+  video.src = url;
+  const pv = $('preview'); pv.src = url; pv.style.display = 'block';
+  $('previewHint').style.display = 'block';
+  pv.play().catch(() => {});
+
+  // Remember where you stopped, per file. Nature walks are long; nobody wants to
+  // hunt for their place again with goggles on.
+  storeKey = 'vr180pos:' + f.name + ':' + f.size;
+  resumeAt = parseFloat(localStorage.getItem(storeKey) || '0') || 0;
+
+  video.onloadedmetadata = () => {
+    const w = video.videoWidth, h = video.videoHeight, ar = w / h;
+    guess(ar);
+    $('vidInfo').style.display = 'block';
+    $('vidInfo').textContent =
+      f.name + '\n' +
+      w + ' x ' + h + '   (aspect ' + ar.toFixed(2) + ':1)\n' +
+      (f.size / 1073741824).toFixed(2) + ' GB   -   ' + fmt(video.duration) + '\n' +
+      (w > 4096 ? '\n! Wider than 4096px - may exceed your phone\'s max\n  WebGL texture size. If the sphere renders black,\n  downscale the file.' : '');
+
+    const row = $('resumeRow');
+    if (resumeAt > 15 && resumeAt < video.duration - 15) {
+      row.style.display = 'block';
+      row.innerHTML = 'Will resume at <b>' + fmt(resumeAt) + '</b>';
+      const b = document.createElement('button');
+      b.textContent = 'Start over';
+      b.onclick = () => { resumeAt = 0; row.style.display = 'none'; };
+      row.appendChild(b);
+    } else { row.style.display = 'none'; resumeAt = 0; }
+
+    fileOK = true; refreshGo();
+  };
+  video.onerror = () => {
+    $('vidInfo').style.display = 'block';
+    $('vidInfo').innerHTML = '<span class="bad">Could not decode this file. iOS Safari handles H.264 and HEVC in .mp4/.mov only - not .mkv or VP9.</span>';
+  };
+};
+
+function guess(ar) {
+  // 2:1  -> either 360 mono, or 180 side-by-side with square eyes. The latter is far more common.
+  // 1:1  -> 180 mono, or 360 over-under.
+  // 16:9 (1.78) is a regular video, NOT side-by-side -- keep the SBS window tight around 2:1.
+  if (ar > 1.9 && ar < 2.1)       { setSeg('segLayout','sbs');  setSeg('segField','180'); }
+  else if (ar > 3.4)              { setSeg('segLayout','sbs');  setSeg('segField','360'); }
+  else if (ar > 0.9 && ar < 1.1)  { setSeg('segLayout','ou');   setSeg('segField','180'); }
+  else                            { setSeg('segLayout','mono'); setSeg('segField','cam'); }
+}
+
+/* ---------- 3. format controls ---------- */
+function setSeg(segId, val) {
+  const seg = $(segId);
+  Array.from(seg.children).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === val)));
+  if (segId === 'segLayout') layout = val;
+  else if (segId === 'segField') field = val;
+  else if (segId === 'segLens') lens = val;
+  else view = val;
+}
+['segLayout','segField','segView','segLens'].forEach(id => {
+  $(id).onclick = e => { const b = e.target.closest('button'); if (b) setSeg(id, b.dataset.v); };
+});
+$('fov').oninput = e => { $('fovVal').textContent = e.target.value; if (camL) setFov(+e.target.value); };
+$('ipd').oninput = e => { $('ipdVal').textContent = e.target.value; if (camL) applyIpd(); };
+$('camFov').oninput = e => { $('camFovVal').textContent = e.target.value; };
+$('trigger').oninput = e => { $('trigVal').textContent = e.target.value; repositionPanel(); };
+
+function refreshGo() { $('btnGo').disabled = !(gyroOK && fileOK); }
+
+/* ---------- three.js ---------- */
+let renderer, scene, camL, camR, yawRig, head, texture, running = false;
+let panelRig, panel, panelTex, panelCv, reticle, retTex, retCv;
+
+// phiStart is chosen so the CENTRE of the video (u = 0.5) lands on -Z, which is
+// where the camera looks, and so u=0 ends up on the viewer's left rather than
+// mirrored. Verified numerically against three.js's sphere parameterisation --
+// the obvious values (0 for 360, -PI/2 for 180) both put the picture off to the
+// side and flip it left-for-right.
+// Regular video wrapped to exactly the angle the camera saw.
+//  normal lens: rectilinear, so a far plane is the exact projection (looks right from your eye)
+//  wide lens:   angle-linear, so a sphere segment of hFov x vFov, centred on -Z like the 180 dome
+function makeCamGeo(eyeAr) {
+  const h = +$('camFov').value * D2R;
+  if (lens === 'wide') {
+    const v = Math.min(h / eyeAr, Math.PI * 0.95);
+    const g = new THREE.SphereGeometry(500, 64, 48, -Math.PI / 2 - h / 2, h, Math.PI / 2 - v / 2, v);
+    g.scale(-1, 1, 1);
+    return g;
+  }
+  const D = 20, sw = 2 * D * Math.tan(h / 2);
+  const g = new THREE.PlaneGeometry(sw, sw / eyeAr);
+  g.translate(0, 0, -D);
+  return g;
+}
+function makeGeo() {
+  const g = field === '180'
+    ? new THREE.SphereGeometry(500, 64, 48, -Math.PI, Math.PI)
+    : new THREE.SphereGeometry(500, 64, 48, Math.PI / 2, Math.PI * 2);
+  g.scale(-1, 1, 1);           // flip normals inward so we see the texture from inside
+  return g;
+}
+function remapUV(g, uMin, uMax, vMin, vMax) {
+  const uv = g.attributes.uv;
+  // Clamp: three.js nudges u past [0,1] on the pole rows, which would otherwise
+  // bleed a sliver of the other eye's half into this one.
+  const cl = (x, lo, hi) => x < lo ? lo : x > hi ? hi : x;
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i,
+      cl(uMin + uv.getX(i) * (uMax - uMin), uMin, uMax),
+      cl(vMin + uv.getY(i) * (vMax - vMin), vMin, vMax));
+  }
+  uv.needsUpdate = true;
+}
+function setFov(v) { camL.fov = camR.fov = v; camL.updateProjectionMatrix(); camR.updateProjectionMatrix(); }
+function applyIpd() {
+  const d = +$('ipd').value;
+  const W = 1000, H = 1000;   // arbitrary reference frame; only the ratio matters
+  if (d === 0) { camL.clearViewOffset(); camR.clearViewOffset(); return; }
+  camL.setViewOffset(W, H, -d, 0, W, H);
+  camR.setViewOffset(W, H,  d, 0, W, H);
+}
+
+/* ---------- the in-VR control panel ---------- */
+const PANEL_W = 1024, PANEL_H = 288;
+const BAR = { x0: 48, x1: 976, y: 118, h: 26 };
+const BTN_Y0 = 182, BTN_Y1 = 262;
+const BTNS = [
+  { id: 'back',  label: '− 30s' },
+  { id: 'play',  label: '▶' },
+  { id: 'fwd',   label: '+ 30s' },
+  { id: 'recen', label: 'Recenter' },
+  { id: 'exit',  label: 'Exit' }
+];
+// evenly spaced across the same margins as the seek bar
+const BTN_W = (BAR.x1 - BAR.x0 - 4 * 16) / 5;
+BTNS.forEach((b, i) => { b.x0 = BAR.x0 + i * (BTN_W + 16); b.x1 = b.x0 + BTN_W; });
+
+// Exported shape is deliberately simple so it can be unit-tested off-device.
+function hitTest(u, v) {
+  const cx = u * PANEL_W, cy = (1 - v) * PANEL_H;
+  if (cy >= BAR.y - 26 && cy <= BAR.y + BAR.h + 26 && cx >= BAR.x0 && cx <= BAR.x1) {
+    return { kind: 'seek', frac: (cx - BAR.x0) / (BAR.x1 - BAR.x0) };
+  }
+  if (cy >= BTN_Y0 && cy <= BTN_Y1) {
+    for (const b of BTNS) if (cx >= b.x0 && cx <= b.x1) return { kind: 'btn', id: b.id };
+  }
+  return null;
+}
+
+function drawPanel(hit, dwell) {
+  const c = panelCv.getContext('2d');
+  c.clearRect(0, 0, PANEL_W, PANEL_H);
+  c.fillStyle = 'rgba(10,10,12,0.82)';
+  c.beginPath(); c.roundRect(0, 0, PANEL_W, PANEL_H, 26); c.fill();
+
+  const dur = video.duration || 0, cur = video.currentTime || 0;
+
+  c.font = '600 30px -apple-system, system-ui, sans-serif';
+  c.fillStyle = '#f0f0f0'; c.textBaseline = 'middle';
+  c.textAlign = 'left';  c.fillText(fmt(cur), BAR.x0, 58);
+  c.textAlign = 'right'; c.fillText('-' + fmt(dur - cur), BAR.x1, 58);
+  c.textAlign = 'center';
+  c.fillStyle = '#9a9a9a'; c.font = '500 24px -apple-system, system-ui, sans-serif';
+  c.fillText(video.paused ? 'paused' : '', PANEL_W / 2, 58);
+
+  // seek bar
+  const bw = BAR.x1 - BAR.x0;
+  c.fillStyle = '#3a3a3e';
+  c.beginPath(); c.roundRect(BAR.x0, BAR.y, bw, BAR.h, BAR.h / 2); c.fill();
+  c.fillStyle = '#2f6fd0';
+  c.beginPath(); c.roundRect(BAR.x0, BAR.y, Math.max(BAR.h, bw * (dur ? cur / dur : 0)), BAR.h, BAR.h / 2); c.fill();
+
+  if (hit && hit.kind === 'seek') {
+    const px = BAR.x0 + bw * hit.frac;
+    c.fillStyle = '#ffffff';
+    c.beginPath(); c.roundRect(px - 3, BAR.y - 12, 6, BAR.h + 24, 3); c.fill();
+    c.font = '600 26px -apple-system, system-ui, sans-serif';
+    const tx = Math.min(Math.max(px, BAR.x0 + 40), BAR.x1 - 40);
+    c.fillText(fmt(dur * hit.frac), tx, BAR.y - 30);
+  }
+
+  // buttons
+  BTNS.forEach(b => {
+    const on = hit && hit.kind === 'btn' && hit.id === b.id;
+    c.fillStyle = on ? '#2f6fd0' : '#26262b';
+    c.beginPath(); c.roundRect(b.x0, BTN_Y0, b.x1 - b.x0, BTN_Y1 - BTN_Y0, 14); c.fill();
+    if (on && dwell > 0) {                       // fill left-to-right as the dwell completes
+      c.save();
+      c.beginPath(); c.roundRect(b.x0, BTN_Y0, (b.x1 - b.x0) * dwell, BTN_Y1 - BTN_Y0, 14); c.clip();
+      c.fillStyle = '#5b9bf0';
+      c.fillRect(b.x0, BTN_Y0, b.x1 - b.x0, BTN_Y1 - BTN_Y0);
+      c.restore();
+    }
+    c.fillStyle = '#f2f2f2';
+    c.font = '600 28px -apple-system, system-ui, sans-serif';
+    const label = b.id === 'play' ? (video.paused ? '▶' : '‖') : b.label;
+    c.fillText(label, (b.x0 + b.x1) / 2, (BTN_Y0 + BTN_Y1) / 2);
+  });
+
+  panelTex.needsUpdate = true;
+}
+
+function drawReticle(dwell) {
+  const c = retCv.getContext('2d'), S = 128, m = S / 2;
+  c.clearRect(0, 0, S, S);
+  c.strokeStyle = 'rgba(255,255,255,0.55)'; c.lineWidth = 5;
+  c.beginPath(); c.arc(m, m, 26, 0, Math.PI * 2); c.stroke();
+  if (dwell > 0) {
+    c.strokeStyle = '#5b9bf0'; c.lineWidth = 8;
+    c.beginPath(); c.arc(m, m, 26, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * dwell); c.stroke();
+  }
+  retTex.needsUpdate = true;
+}
+
+// The panel sits at exactly the trigger angle, so wherever you have to look to
+// summon it is where it appears.
+const PANEL_DIST = 3.0;
+const trigDeg = () => +$('trigger').value;
+function repositionPanel() {
+  if (!panel) return;
+  const t = trigDeg() * D2R;
+  panel.position.set(0, -PANEL_DIST * Math.sin(t), -PANEL_DIST * Math.cos(t));
+  panel.rotation.x = -t;                                   // tilt it to face you
+}
+
+function buildPanel() {
+  panelCv = document.createElement('canvas'); panelCv.width = PANEL_W; panelCv.height = PANEL_H;
+  panelTex = new THREE.CanvasTexture(panelCv); panelTex.colorSpace = THREE.SRGBColorSpace;
+
+  panelRig = new THREE.Object3D(); scene.add(panelRig);
+  panel = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.9, 2.9 * PANEL_H / PANEL_W),
+    new THREE.MeshBasicMaterial({ map: panelTex, transparent: true, depthTest: false })
+  );
+  repositionPanel();
+  panel.renderOrder = 10;
+  panel.layers.set(1); panel.layers.enable(2);             // visible to BOTH eyes
+  panelRig.add(panel);
+  panelRig.visible = false;
+
+  retCv = document.createElement('canvas'); retCv.width = 128; retCv.height = 128;
+  retTex = new THREE.CanvasTexture(retCv);
+  reticle = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.16, 0.16),
+    new THREE.MeshBasicMaterial({ map: retTex, transparent: true, depthTest: false })
+  );
+  reticle.position.set(0, 0, -2.2);
+  reticle.renderOrder = 11;
+  reticle.layers.set(1); reticle.layers.enable(2);
+  reticle.visible = false;
+  head.add(reticle);
+}
+
+function buildScene() {
+  if (!renderer) {
+    renderer = new THREE.WebGLRenderer({ canvas: $('cv'), antialias: false, alpha: false });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  }
+  scene = new THREE.Scene();
+
+  yawRig = new THREE.Object3D(); scene.add(yawRig);
+  head   = new THREE.Object3D(); yawRig.add(head);
+
+  camL = new THREE.PerspectiveCamera(+$('fov').value, 1, 0.1, 1100);
+  camR = new THREE.PerspectiveCamera(+$('fov').value, 1, 0.1, 1100);
+  camL.layers.set(1); camR.layers.set(2);
+  head.add(camL); head.add(camR);
+  applyIpd();
+
+  texture = new THREE.VideoTexture(video);
+  texture.colorSpace = THREE.SRGBColorSpace;
+
+  // Left eye -> layer 1, right eye -> layer 2. Which slice of the frame each one
+  // samples is the only thing that differs between the layouts.
+  const ranges = {
+    sbs:  [[0, .5, 0, 1], [.5, 1, 0, 1]],
+    ou:   [[0, 1, .5, 1], [0, 1, 0, .5]],   // left eye is the TOP half
+    mono: [[0, 1, 0, 1], [0, 1, 0, 1]]
+  }[layout];
+  // 2D: right eye samples the left eye's slice, so both eyes see the same image.
+  if (view === '2d') ranges[1] = ranges[0];
+
+  ranges.forEach((r, i) => {
+    const g = field === 'cam'
+      ? makeCamGeo((video.videoWidth * (r[1] - r[0])) / (video.videoHeight * (r[3] - r[2])))
+      : makeGeo();
+    remapUV(g, r[0], r[1], r[2], r[3]);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: texture }));
+    m.layers.set(i + 1);
+    scene.add(m);
+  });
+
+  buildPanel();
+}
+
+/* device orientation -> quaternion (the standard DeviceOrientationControls math) */
+const zee = new THREE.Vector3(0, 0, 1);
+const eul = new THREE.Euler();
+const q0  = new THREE.Quaternion();
+const q1  = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // -90deg about X
+function applyOrientation(q) {
+  const so = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+  eul.set(orient.b * D2R, orient.a * D2R, -orient.g * D2R, 'YXZ');
+  q.setFromEuler(eul);
+  q.multiply(q1);
+  q.multiply(q0.setFromAxisAngle(zee, -so * D2R));
+}
+
+function recenter() {
+  const e = new THREE.Euler().setFromQuaternion(head.quaternion, 'YXZ');
+  yawRig.rotation.y = -e.y;
+  toast('Recentered');
+}
+
+/* ---------- gaze ---------- */
+const ray = new THREE.Raycaster(); ray.layers.enableAll();
+const gazeDir = new THREE.Vector3(), gazePos = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
+let panelOpen = false, hit = null, dwellStart = 0, dwellKey = '', armed = true, downSince = 0;
+const DWELL_MS = 1400;
+const OPEN_HOLD_MS = 500;   // must stay below the trigger this long -- ignores glances
+const HYSTERESIS = 17;      // degrees you must look back up to close it again
+
+function hitKey(h) { return !h ? '' : h.kind === 'btn' ? 'b:' + h.id : 's:' + Math.round(h.frac * 40); }
+
+function activate(h) {
+  if (!h) return;
+  if (h.kind === 'seek') {
+    video.currentTime = (video.duration || 0) * h.frac;
+    toast('Jumped to ' + fmt(video.currentTime));
+    return;
+  }
+  const d = video.duration || 0;
+  switch (h.id) {
+    case 'back':  video.currentTime = Math.max(0, video.currentTime - 30); break;
+    case 'fwd':   video.currentTime = Math.min(d - 0.1, video.currentTime + 30); break;
+    case 'play':  video.paused ? video.play().catch(() => {}) : video.pause(); break;
+    case 'recen': recenter(); break;
+    case 'exit':  exitVR(); break;
+  }
+}
+
+function updateGaze() {
+  head.getWorldQuaternion(tmpQ);
+  gazeDir.set(0, 0, -1).applyQuaternion(tmpQ);
+
+  // Opening needs BOTH a deep enough look and a sustained one; closing is instant.
+  // Glancing down at the trail shouldn't summon the UI.
+  const pitch = Math.asin(Math.max(-1, Math.min(1, gazeDir.y))) / D2R;
+  const openAt = -trigDeg(), closeAt = -(trigDeg() - HYSTERESIS);
+  if (!panelOpen) {
+    if (pitch < openAt) {
+      if (!downSince) downSince = performance.now();
+      if (performance.now() - downSince >= OPEN_HOLD_MS) {
+        panelOpen = true; downSince = 0;
+        const e = new THREE.Euler().setFromQuaternion(tmpQ, 'YXZ');
+        panelRig.rotation.y = e.y;      // appear where you're already looking
+        panelRig.visible = reticle.visible = true;
+      }
+    } else downSince = 0;
+  } else if (pitch > closeAt) {
+    panelOpen = false; downSince = 0;
+    panelRig.visible = reticle.visible = false;
+    hit = null; dwellStart = 0;
+  }
+  if (!panelOpen) return;
+
+  head.getWorldPosition(gazePos);
+  ray.set(gazePos, gazeDir);
+  const hits = ray.intersectObject(panel, false);
+  const h = hits.length && hits[0].uv ? hitTest(hits[0].uv.x, hits[0].uv.y) : null;
+
+  const key = hitKey(h);
+  if (key !== dwellKey) { dwellKey = key; dwellStart = h ? performance.now() : 0; armed = true; }
+  hit = h;
+
+  let dwell = 0;
+  if (h && dwellStart && armed) {
+    dwell = Math.min(1, (performance.now() - dwellStart) / DWELL_MS);
+    if (dwell >= 1) { activate(h); armed = false; dwell = 0; }
+  }
+  drawReticle(dwell);
+  return dwell;
+}
+
+/* ---------- render loop ---------- */
+let lastPanelDraw = 0, lastSave = 0;
+function loop() {
+  if (!running) return;
+  requestAnimationFrame(loop);
+  applyOrientation(head.quaternion);
+  const dwell = updateGaze() || 0;
+
+  const now = performance.now();
+  if (panelOpen && now - lastPanelDraw > 100) { drawPanel(hit, dwell); lastPanelDraw = now; }
+  if (storeKey && now - lastSave > 4000) {
+    lastSave = now;
+    try { localStorage.setItem(storeKey, String(video.currentTime)); } catch (e) {}
+  }
+
+  const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight;
+  const dpr = renderer.getPixelRatio();
+  const W = Math.floor(w * dpr), H = Math.floor(h * dpr);
+  if (renderer.domElement.width !== W || renderer.domElement.height !== H) {
+    renderer.setSize(w, h, false);
+    camL.aspect = camR.aspect = (w / 2) / h;
+    camL.updateProjectionMatrix(); camR.updateProjectionMatrix();
+  }
+
+  renderer.setScissorTest(true);
+  renderer.setViewport(0, 0, w / 2, h); renderer.setScissor(0, 0, w / 2, h);
+  renderer.render(scene, camL);
+  renderer.setViewport(w / 2, 0, w / 2, h); renderer.setScissor(w / 2, 0, w / 2, h);
+  renderer.render(scene, camR);
+}
+
+/* ---------- enter / exit ---------- */
+let wakeLock = null;
+
+$('btnGo').onclick = async () => {
+  $('preview').pause();
+  $('setup').style.display = 'none';
+  $('vr').classList.add('on');
+  buildScene();   // rebuilt each time so layout/coverage changes take effect
+
+  try { await video.play(); }
+  catch (err) { toast('Video blocked: ' + err.message, 3000); }
+
+  if (resumeAt > 0) {
+    try { video.currentTime = resumeAt; toast('Resumed at ' + fmt(resumeAt), 2000); } catch (e) {}
+  }
+
+  try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (err) {}
+
+  running = true; loop();
+  setTimeout(recenter, 350);
+  setTimeout(() => toast('Look down for controls · double-tap to exit', 2800), 1500);
+};
+
+function exitVR() {
+  running = false;
+  video.pause();
+  if (storeKey) { try { localStorage.setItem(storeKey, String(video.currentTime)); } catch (e) {} }
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  $('vr').classList.remove('on');
+  $('setup').style.display = '';
+  panelOpen = false;
+}
+
+let lastTap = 0;
+$('vr').addEventListener('click', () => {
+  // With the panel open and something under the crosshair, a tap presses it.
+  if (panelOpen && hit) { activate(hit); armed = false; lastTap = 0; return; }
+  const now = performance.now();
+  if (now - lastTap < 320) { exitVR(); lastTap = 0; }
+  else { if (!panelOpen) recenter(); lastTap = now; }
+});
+
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && running && navigator.wakeLock && !wakeLock) {
+    try { wakeLock = await navigator.wakeLock.request('screen'); } catch (err) {}
+  }
+});
+</script>
+</body>
+</html>
